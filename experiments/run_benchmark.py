@@ -37,7 +37,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = PROJECT_ROOT / "experiments" / "results"
 # The clips are uploaded once. Every run reads the same objects.
 CLIPS_PREFIX = "input/benchmark"
-CHECK_EVERY_SECONDS = 2
+# The times come from the workers, so checking rarely doesn't change the results.
+# Every check sends S3 requests, and on AWS those cost a little money.
+CHECK_EVERY_SECONDS = 10
 
 
 class Benchmark:
@@ -119,7 +121,7 @@ def build_rows(workers: int, clip_names: dict[str, str], results: dict[str, dict
     for job_id, clip_name in clip_names.items():
         done = results[job_id]
         row = {"workers": workers, "job_id": job_id, "clip": clip_name}
-        for name in ("worker", "attempt", "received_at", "started_at", "finished_at",
+        for name in ("worker", "processor", "attempt", "received_at", "started_at", "finished_at",
                      "download_seconds", "upload_seconds"):
             row[name] = done[name]
         for resolution, seconds in done["conversion_seconds"].items():
@@ -130,9 +132,14 @@ def build_rows(workers: int, clip_names: dict[str, str], results: dict[str, dict
 
 def append_rows(csv_path: Path, rows: list[dict]) -> None:
     """Add rows to a CSV file, and write the header if the file is new."""
+    columns = list(rows[0])
     is_new = not csv_path.exists()
+    if not is_new:
+        # Keep the columns of the existing file, so old and new rows always line up
+        with csv_path.open(newline="", encoding="utf-8") as file:
+            columns = next(csv.reader(file))
     with csv_path.open("a", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(file, fieldnames=columns, extrasaction="ignore")
         if is_new:
             writer.writeheader()
         writer.writerows(rows)
@@ -211,6 +218,7 @@ def main() -> int:
     else:
         scaler = EcsScaler(region, args.cluster, args.service)
 
+    scaler.check_capacity(max(args.workers))
     benchmark.check_queue_is_empty()
     environment = {
         "label": args.label or args.name,

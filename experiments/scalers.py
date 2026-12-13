@@ -2,7 +2,7 @@
 Change the number of running workers.
 
 The benchmark doesn't care WHERE the workers run. It only calls scale_to(4).
-There is one class per place, with the same three methods:
+There is one class per place, with the same methods:
   - DockerScaler: containers on this computer (docker compose)
   - EcsScaler:    containers on AWS (ECS Fargate)
 """
@@ -21,6 +21,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # After the containers are running, give Python a moment to start inside them
 SETTLE_SECONDS = 5
 
+# Our AWS account may run this many Fargate vCPUs at the same time
+# (Service Quotas > AWS Fargate > On-Demand vCPU resource count)
+FARGATE_VCPU_QUOTA = 6
+
 
 class DockerScaler:
     """Run the workers on this computer with docker compose."""
@@ -36,6 +40,12 @@ class DockerScaler:
         if result.returncode != 0:
             raise RuntimeError(f"docker compose failed:\n{result.stderr}")
         return result.stdout
+
+    def check_capacity(self, max_workers: int) -> None:
+        """Refuse to start more workers than the computer has CPUs for."""
+        docker_cpus = self.describe()["docker_cpus"]
+        if max_workers * self._worker_cpus > docker_cpus:
+            raise RuntimeError(f"{max_workers} workers need more than the {docker_cpus} CPUs of Docker")
 
     def scale_to(self, count: int) -> None:
         # Back to zero first, so every run starts with fresh, identical workers
@@ -80,6 +90,20 @@ class EcsScaler:
         if not response["services"]:
             raise RuntimeError(f"ECS service not found: {self._cluster}/{self._service}")
         return response["services"][0]
+
+    def check_capacity(self, max_workers: int) -> None:
+        """Refuse to start if the workers cannot have all the vCPUs they need."""
+        needed = max_workers * self.describe()["cpus_per_worker"]
+        if needed > FARGATE_VCPU_QUOTA:
+            raise RuntimeError(f"{max_workers} workers need {needed:g} vCPUs, "
+                               f"but the Fargate quota is {FARGATE_VCPU_QUOTA}")
+        # Another service in the cluster (the API) would use a part of the quota
+        names = self._ecs.list_services(cluster=self._cluster)["serviceArns"]
+        services = self._ecs.describe_services(cluster=self._cluster, services=names)["services"]
+        for service in services:
+            is_on = service["desiredCount"] or service["runningCount"]
+            if is_on and service["serviceName"] != self._service:
+                raise RuntimeError(f"The service '{service['serviceName']}' is on. Set it to 0 first.")
 
     def scale_to(self, count: int) -> None:
         self._ecs.update_service(cluster=self._cluster, service=self._service, desiredCount=count)
