@@ -1,0 +1,7 @@
+# Store text files with LF line endings in git, so scripts also work
+# inside Linux Docker containers later.
+* text=auto eol=lf
+*.mp4 binary
+*.mov binary
+*.png binary
+*.jpg binary
