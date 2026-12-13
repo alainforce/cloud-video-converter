@@ -9,4 +9,5 @@ Helper scripts used during development.
   Foundation) and cuts it into 20 clips in `samples/clips/`.
 - `setup_local_aws.py`: creates the S3 bucket and the SQS queues in the local
   AWS emulator (Floci). Safe to run twice. It refuses to touch real AWS unless
-  `--real-aws` is given and confirmed.
+  `--real-aws` is given and confirmed. The real deployment uses
+  `infra/template.yml` instead, which creates the same bucket and queues.
