@@ -93,6 +93,12 @@ def send_job_message(job_id: str, s3_key: str, resolutions: list[int]) -> None:
     sqs.send_message(QueueUrl=get_queue_url(), MessageBody=json.dumps(message))
 
 
+def read_json(key: str) -> dict:
+    """Read a small JSON file from the bucket."""
+    response = s3.get_object(Bucket=config.BUCKET_NAME, Key=key)
+    return json.loads(response["Body"].read())
+
+
 def list_keys(prefix: str) -> list[str]:
     """Return the names of the S3 objects that start with this prefix."""
     response = s3.list_objects_v2(Bucket=config.BUCKET_NAME, Prefix=prefix)
@@ -138,8 +144,10 @@ def get_video_status(job_id: uuid.UUID) -> dict:
     """
     Say how far the job is, and list the converted files once it is done.
 
-    The worker writes started.json first and done.json last, so:
-    done.json -> "done", any other output -> "processing", nothing -> "queued".
+    The worker writes started.json first, then done.json (or failed.json after
+    the last attempt) at the very end. So:
+    done.json -> "done", failed.json -> "failed", any other output -> "processing",
+    nothing -> "queued".
     """
     output_prefix = f"output/{job_id}/"
     output_keys = list_keys(output_prefix)
@@ -147,6 +155,10 @@ def get_video_status(job_id: uuid.UUID) -> dict:
     if f"{output_prefix}done.json" in output_keys:
         videos = [key for key in output_keys if not key.endswith(".json")]
         return {"job_id": str(job_id), "status": "done", "files": videos}
+
+    if f"{output_prefix}failed.json" in output_keys:
+        error = read_json(f"{output_prefix}failed.json")["error"]
+        return {"job_id": str(job_id), "status": "failed", "files": [], "error": error}
 
     if output_keys:
         return {"job_id": str(job_id), "status": "processing", "files": []}
