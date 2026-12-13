@@ -1,0 +1,335 @@
+# Everything the project needs on AWS, in one file.
+# CloudFormation reads it and creates (or deletes) all the resources together.
+#
+# Nothing runs after the first deployment: both services start with 0 containers,
+# so Fargate costs nothing until we ask for workers. See infra/README.md.
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Cloud video converter - S3, SQS, ECR and ECS Fargate
+
+Parameters:
+  MyIp:
+    Type: String
+    Description: The only address that can open the API, for example 203.0.113.7/32
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/32$'
+    ConstraintDescription: must be one IPv4 address followed by /32
+
+Resources:
+
+  # ---------- Storage: the videos ----------
+
+  VideoBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Bucket names are unique in the whole world, so we add the account number
+      BucketName: !Sub "cloud-video-converter-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+
+  # ---------- Queue: the waiting jobs ----------
+
+  # Same settings as scripts/setup_local_aws.py
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: video-jobs
+      VisibilityTimeout: 300
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  # Jobs that failed 3 times end up here
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: video-jobs-dlq
+      MessageRetentionPeriod: 1209600   # 14 days, the maximum
+
+  # ---------- Docker images ----------
+
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: cloud-video-converter/api
+      EmptyOnDelete: true   # deleting the stack also deletes the images
+
+  WorkerRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: cloud-video-converter/worker
+      EmptyOnDelete: true
+
+  # ---------- Network ----------
+
+  # The containers get public addresses so they can reach S3, SQS and ECR.
+  # A private network would need a NAT gateway, which costs money every hour.
+  # The firewalls (security groups) below decide who can connect to them.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: cloud-video-converter}]
+
+  # Two subnets = two data centers (availability zones)
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetA
+      RouteTableId: !Ref RouteTable
+
+  SubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetB
+      RouteTableId: !Ref RouteTable
+
+  # Nobody can connect to a worker. It only makes outgoing requests.
+  WorkerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Workers - no incoming connections
+      VpcId: !Ref Vpc
+
+  # The API has no login, so only one address is allowed in
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: API - port 8000 from one address
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: !Ref MyIp
+
+  # ---------- Permissions ----------
+
+  # Used by Fargate itself: download the image from ECR, write the logs
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  # Used by our worker code. This is why there are no AWS keys in the containers.
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: worker
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt VideoBucket.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${VideoBucket.Arn}/input/*"
+              - Effect: Allow
+                # Large files are sent in parts. Abort removes the parts of a failed upload.
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub "${VideoBucket.Arn}/output/*"
+              - Effect: Allow
+                Action:
+                  - sqs:GetQueueUrl
+                  - sqs:GetQueueAttributes
+                  - sqs:ReceiveMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:DeleteMessage
+                Resource: !GetAtt JobQueue.Arn
+
+  # Used by our API code. It can add jobs, but not read or delete them.
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: api
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt VideoBucket.Arn
+              - Effect: Allow
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub "${VideoBucket.Arn}/input/*"
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${VideoBucket.Arn}/output/*"
+              - Effect: Allow
+                Action:
+                  - sqs:GetQueueUrl
+                  - sqs:SendMessage
+                Resource: !GetAtt JobQueue.Arn
+
+  # ---------- Containers ----------
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: cloud-video-converter
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/cloud-video-converter
+      RetentionInDays: 14
+
+  WorkerTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: cloud-video-converter-worker
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "1024"      # 1 vCPU
+      Memory: "2048"   # 2 GB, the minimum for 1 vCPU
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt WorkerRole.Arn
+      ContainerDefinitions:
+        - Name: worker
+          Image: !Sub "${WorkerRepository.RepositoryUri}:latest"
+          Environment:
+            - {Name: AWS_REGION, Value: !Ref "AWS::Region"}
+            - {Name: BUCKET_NAME, Value: !Ref VideoBucket}
+            - {Name: QUEUE_NAME, Value: !GetAtt JobQueue.QueueName}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: worker
+
+  ApiTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: cloud-video-converter-api
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"       # 0.25 vCPU: the API only passes files along
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt ApiRole.Arn
+      ContainerDefinitions:
+        - Name: api
+          Image: !Sub "${ApiRepository.RepositoryUri}:latest"
+          PortMappings: [{ContainerPort: 8000}]
+          Environment:
+            - {Name: AWS_REGION, Value: !Ref "AWS::Region"}
+            - {Name: BUCKET_NAME, Value: !Ref VideoBucket}
+            - {Name: QUEUE_NAME, Value: !GetAtt JobQueue.QueueName}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: api
+
+  WorkerService:
+    Type: AWS::ECS::Service
+    DependsOn: InternetRoute
+    Properties:
+      ServiceName: worker
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref WorkerTask
+      LaunchType: FARGATE
+      DesiredCount: 0   # changed later by the benchmark, or by hand
+      DeploymentConfiguration:
+        # During an update, stop the old containers before starting the new ones.
+        # By default both run together, which would need more than our 6 vCPUs.
+        MaximumPercent: 100
+        MinimumHealthyPercent: 0
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroups: [!Ref WorkerSecurityGroup]
+
+  ApiService:
+    Type: AWS::ECS::Service
+    DependsOn: InternetRoute
+    Properties:
+      ServiceName: api
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref ApiTask
+      LaunchType: FARGATE
+      DesiredCount: 0   # 1 for the demo, and 0 during the benchmark
+      DeploymentConfiguration:   # same reason as for the workers
+        MaximumPercent: 100
+        MinimumHealthyPercent: 0
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroups: [!Ref ApiSecurityGroup]
+
+Outputs:
+  BucketName:
+    Value: !Ref VideoBucket
+  QueueName:
+    Value: !GetAtt JobQueue.QueueName
+  ClusterName:
+    Value: !Ref Cluster
+  ApiRepositoryUri:
+    Value: !GetAtt ApiRepository.RepositoryUri
+  WorkerRepositoryUri:
+    Value: !GetAtt WorkerRepository.RepositoryUri
