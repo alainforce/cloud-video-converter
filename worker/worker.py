@@ -53,6 +53,17 @@ s3 = boto3.client("s3", region_name=config.AWS_REGION)
 sqs = boto3.client("sqs", region_name=config.AWS_REGION)
 
 
+def read_processor_name() -> str:
+    """Return the CPU model. AWS chooses the machine, so it can differ between workers."""
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass  # not on Linux
+    return "unknown"
+
+
 def current_time() -> str:
     """Return the current UTC time as text."""
     return datetime.now(timezone.utc).isoformat()
@@ -121,6 +132,7 @@ def process_job(job: dict, received_at: str, attempt: int) -> None:
         "job_id": job_id,
         "files": output_files,
         "worker": WORKER_NAME,
+        "processor": read_processor_name(),
         "attempt": attempt,
         "uploaded_at": job["uploaded_at"],
         "received_at": received_at,
