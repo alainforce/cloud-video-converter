@@ -1,0 +1,6 @@
+# Dependencies of the API only. Install with:  pip install -r api/requirements.txt
+fastapi==0.168.0          # the web framework
+uvicorn[standard]==0.56.0 # the web server that runs the FastAPI app
+python-multipart==0.0.34  # lets FastAPI read uploaded files
+boto3==1.44.23            # AWS SDK for Python (S3 + SQS)
+python-dotenv==1.2.4      # loads the .env file into environment variables
