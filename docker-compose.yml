@@ -36,6 +36,8 @@ services:
   # Converts the videos. Start several:  docker compose up -d --scale worker=4
   worker:
     build: ./worker
+    # CPU limit per worker. 0 = no limit. The benchmark sets WORKER_CPUS.
+    cpus: ${WORKER_CPUS:-0}
     env_file: .env
     environment:
       AWS_ENDPOINT_URL: http://floci:4566

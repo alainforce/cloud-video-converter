@@ -1,0 +1,5 @@
+# Dependencies of the benchmark only. Install with:  pip install -r experiments/requirements.txt
+boto3==1.44.23        # AWS SDK for Python (S3 + SQS + ECS)
+python-dotenv==1.2.4  # loads the .env file into environment variables
+matplotlib==3.11.2    # draws the graph
+psutil==7.2.2         # counts the CPU cores
