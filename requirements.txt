@@ -1,0 +1,2 @@
+# Python dependencies. Install with:  pip install -r requirements.txt
+boto3==1.44.23        # AWS SDK for Python (S3 + SQS)
