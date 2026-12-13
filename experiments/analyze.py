@@ -10,6 +10,7 @@ The important numbers:
 Usage (one or several result folders, one line per folder in the graph):
     python experiments/analyze.py experiments/results/local-1cpu
     python experiments/analyze.py experiments/results/A experiments/results/B --output graph.png
+Add --max-workers 6 to compare them at the same worker counts.
 """
 
 import argparse
@@ -145,7 +146,7 @@ def draw_graph(summaries: dict[str, list[dict]], output_path: Path) -> None:
     print(f"\nGraph saved: {output_path}")
 
 
-def analyze(results_dirs: list[Path], output_path: Path) -> None:
+def analyze(results_dirs: list[Path], output_path: Path, max_workers: int | None = None) -> None:
     """Summarize every result folder, then draw them together in one graph."""
     if len(results_dirs) > len(SERIES_COLORS):
         sys.exit(f"At most {len(SERIES_COLORS)} result folders fit in one graph.")
@@ -154,7 +155,9 @@ def analyze(results_dirs: list[Path], output_path: Path) -> None:
         environment = json.loads((results_dir / "environment.json").read_text(encoding="utf-8"))
         summary = summarize(results_dir)
         print_summary(environment["label"], summary)
-        summaries[environment["label"]] = summary
+        # summary.csv keeps every row. The limit is only for the graph.
+        summaries[environment["label"]] = [row for row in summary
+                                           if max_workers is None or row["workers"] <= max_workers]
     draw_graph(summaries, output_path)
 
 
@@ -162,8 +165,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Summarize benchmark results and draw the graph.")
     parser.add_argument("results", type=Path, nargs="+", help="one or more result folders")
     parser.add_argument("--output", type=Path, help="where to save the graph")
+    parser.add_argument("--max-workers", type=int, help="leave larger worker counts out of the graph")
     args = parser.parse_args()
-    analyze(args.results, args.output or args.results[0] / "graph.png")
+    analyze(args.results, args.output or args.results[0] / "graph.png", args.max_workers)
     return 0
 
 
