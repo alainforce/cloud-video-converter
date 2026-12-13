@@ -1,5 +1,5 @@
 """
-The main experiment: convert the same videos with 1, 2, 4 and 8 workers.
+The main experiment: convert the same videos with different numbers of workers.
 
 For each number of workers:
   1. start that many workers and wait until they are ready
@@ -13,6 +13,8 @@ Usage (local):
     python experiments/run_benchmark.py --name local-1cpu --worker-cpus 1
 Usage (AWS):
     python experiments/run_benchmark.py --name fargate --target ecs --cluster NAME --service NAME
+Add a number of workers to an existing measurement:
+    python experiments/run_benchmark.py --name local-1cpu --worker-cpus 1 --workers 6 --append
 """
 
 import argparse
@@ -136,6 +138,29 @@ def append_rows(csv_path: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
+def measured_worker_counts(csv_path: Path) -> set[int]:
+    """Return the numbers of workers that are already in jobs.csv."""
+    if not csv_path.exists():
+        return set()
+    with csv_path.open(newline="", encoding="utf-8") as file:
+        return {int(row["workers"]) for row in csv.DictReader(file)}
+
+
+def check_can_append(results_dir: Path, environment: dict, worker_counts: list[int]) -> None:
+    """New runs may join old ones only if everything except the worker count is the same."""
+    environment_path = results_dir / "environment.json"
+    if not environment_path.exists():
+        sys.exit(f"Nothing to append to: {environment_path} does not exist.")
+    saved = json.loads(environment_path.read_text(encoding="utf-8"))
+    different = [name for name in environment
+                 if name not in ("label", "date") and saved.get(name) != environment[name]]
+    if different:
+        sys.exit(f"Refusing to append: these settings changed: {', '.join(different)}")
+    repeated = measured_worker_counts(results_dir / "jobs.csv") & set(worker_counts)
+    if repeated:
+        sys.exit(f"Refusing to append: already measured with {sorted(repeated)} workers.")
+
+
 def check_target(target: str) -> None:
     """Refuse to mix local workers with real AWS queues, or the opposite."""
     endpoint_url = os.getenv("AWS_ENDPOINT_URL")
@@ -146,10 +171,12 @@ def check_target(target: str) -> None:
 
 
 def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Measure processing time with 1, 2, 4 and 8 workers.")
+    parser = argparse.ArgumentParser(description="Measure how the processing time changes with the number of workers.")
     parser.add_argument("--name", required=True, help="name of the results folder")
     parser.add_argument("--label", help="name of the line in the graph (default: same as --name)")
-    parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 8])
+    parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 6])
+    parser.add_argument("--append", action="store_true",
+                        help="add these worker counts to an existing results folder")
     parser.add_argument("--resolutions", type=int, nargs="+", default=[480, 720])
     parser.add_argument("--clips-dir", type=Path, default=PROJECT_ROOT / "samples" / "clips")
     parser.add_argument("--timeout", type=int, default=7200, help="maximum seconds per run")
@@ -174,8 +201,8 @@ def main() -> int:
 
     # Never overwrite old measurements
     results_dir = RESULTS_DIR / args.name
-    if results_dir.exists():
-        sys.exit(f"{results_dir} already exists. Choose another --name.")
+    if results_dir.exists() and not args.append:
+        sys.exit(f"{results_dir} already exists. Choose another --name, or use --append.")
 
     region = os.environ["AWS_REGION"]
     benchmark = Benchmark(region, os.environ["BUCKET_NAME"], os.environ["QUEUE_NAME"])
@@ -192,8 +219,11 @@ def main() -> int:
         "resolutions": args.resolutions,
         **scaler.describe(),
     }
-    results_dir.mkdir(parents=True)
-    (results_dir / "environment.json").write_text(json.dumps(environment, indent=2) + "\n", encoding="utf-8")
+    if args.append:
+        check_can_append(results_dir, environment, args.workers)
+    else:
+        results_dir.mkdir(parents=True)
+        (results_dir / "environment.json").write_text(json.dumps(environment, indent=2) + "\n", encoding="utf-8")
     clip_keys = benchmark.upload_clips(clips)
 
     try:
