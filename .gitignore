@@ -23,6 +23,9 @@ samples/*
 # Converted outputs are always regenerated, so ignore the whole folder.
 output/
 
+# ---------- Personal notes (video script, interview practice) ----------
+notes/
+
 # ---------- Docker ----------
 docker-compose.override.yml
 
