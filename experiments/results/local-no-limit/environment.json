@@ -1,0 +1,14 @@
+{
+  "label": "Laptop, no CPU limit",
+  "date": "2026-12-13T17:23:38+00:00",
+  "clips": 20,
+  "resolutions": [
+    480
+  ],
+  "target": "local (docker compose)",
+  "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "physical_cores": 14,
+  "logical_cores": 20,
+  "docker_cpus": 20,
+  "cpus_per_worker": "no limit"
+}

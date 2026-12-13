@@ -1,0 +1,14 @@
+{
+  "label": "Laptop, 1 CPU per worker",
+  "date": "2026-12-13T17:31:30+00:00",
+  "clips": 20,
+  "resolutions": [
+    480
+  ],
+  "target": "local (docker compose)",
+  "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "physical_cores": 14,
+  "logical_cores": 20,
+  "docker_cpus": 20,
+  "cpus_per_worker": 1.0
+}
