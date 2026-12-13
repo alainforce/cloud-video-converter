@@ -19,5 +19,29 @@ services:
     volumes:
       - floci-data:/app/data
 
+  # Receives the uploads: http://localhost:8000/docs
+  api:
+    build: ./api
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    environment:
+      # Replaces the value from .env: inside a container, "localhost" would be
+      # the container itself, so we use the service name.
+      AWS_ENDPOINT_URL: http://floci:4566
+    depends_on:
+      floci:
+        condition: service_healthy
+
+  # Converts the videos. Start several:  docker compose up -d --scale worker=4
+  worker:
+    build: ./worker
+    env_file: .env
+    environment:
+      AWS_ENDPOINT_URL: http://floci:4566
+    depends_on:
+      floci:
+        condition: service_healthy
+
 volumes:
   floci-data:
