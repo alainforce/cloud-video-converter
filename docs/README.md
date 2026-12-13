@@ -1,4 +1,4 @@
 # docs/
 
-Architecture diagram and AWS console screenshots used in the report
-(the main `README.md`).
+AWS console screenshots used in the report (the main `README.md`). The architecture
+diagram is written directly in the report.
