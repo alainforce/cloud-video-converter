@@ -2,8 +2,8 @@
 Convert a local video to several resolutions with FFmpeg (no cloud involved).
 
 For each requested height (480, 720, ...) this script runs FFmpeg once and
-saves the result as  output/<name>_<height>p.mp4.  The functions here will
-become the core of the cloud worker later.
+saves the result as  output/<name>_<height>p.mp4.  The conversion itself is in
+worker/converter.py, so this script and the cloud worker run the same code.
 
 Usage:
     python scripts/convert_local.py samples/test_1080p.mp4
@@ -12,60 +12,18 @@ Usage:
 
 import argparse
 import shutil
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 # Project root = the folder one level above scripts/
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Let Python find converter.py, which lives in the worker/ folder
+sys.path.insert(0, str(PROJECT_ROOT / "worker"))
+from converter import convert_video  # noqa: E402
+
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "output"
 DEFAULT_RESOLUTIONS = [480, 720]
-
-
-def build_output_path(input_path: Path, height: int, output_dir: Path) -> Path:
-    """Return the output file path, e.g. output/holiday_480p.mp4."""
-    return output_dir / f"{input_path.stem}_{height}p.mp4"
-
-
-def build_ffmpeg_command(input_path: Path, output_path: Path, height: int) -> list[str]:
-    """Return the FFmpeg command (as a list of arguments) for one conversion."""
-    return [
-        "ffmpeg",
-        "-y",                         # overwrite the output file if it already exists
-        "-hide_banner",               # don't print FFmpeg's long version banner
-        "-loglevel", "error",         # only print real errors
-        "-i", str(input_path),        # the input video
-        # Resize: set the height, and let FFmpeg compute the width (-2) so the
-        # aspect ratio is kept and the width is an even number (H.264 needs that)
-        "-vf", f"scale=-2:{height}",
-        "-c:v", "libx264",            # video codec: H.264
-        "-pix_fmt", "yuv420p",        # pixel format every player understands
-        "-c:a", "aac",                # audio codec: AAC
-        str(output_path),
-    ]
-
-
-def convert_video(input_path: Path, height: int, output_dir: Path) -> tuple[Path, float]:
-    """
-    Convert one video to one resolution.
-
-    Returns the output path and how many seconds the conversion took.
-    Raises RuntimeError if FFmpeg fails.
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = build_output_path(input_path, height, output_dir)
-    command = build_ffmpeg_command(input_path, output_path, height)
-
-    start = time.perf_counter()
-    result = subprocess.run(command, capture_output=True, text=True)
-    elapsed = time.perf_counter() - start
-
-    # FFmpeg returns 0 on success; anything else means it failed
-    if result.returncode != 0:
-        raise RuntimeError(f"FFmpeg failed for {height}p:\n{result.stderr}")
-
-    return output_path, elapsed
 
 
 def file_size_mb(path: Path) -> float:
