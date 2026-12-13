@@ -22,35 +22,36 @@ local AWS emulator, so no AWS account is needed.
 **You need:** Git, Python 3.12, Docker Desktop, FFmpeg and (for the checks) AWS CLI v2.
 The commands below are for Windows PowerShell.
 
-1. Install the Python libraries:
+1. Install the Python libraries used by the helper scripts:
 
    ```powershell
    py -3.12 -m venv .venv
    .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt -r api/requirements.txt
+   pip install -r requirements.txt
    ```
 
-2. Create the settings file, start the emulator, then create the bucket and queues:
+2. Create the settings file and start the emulator, the API and one worker.
+   The first build downloads FFmpeg, so it can take several minutes:
 
    ```powershell
    Copy-Item .env.example .env
-   docker compose up -d --wait
+   docker compose up -d --build --wait
+   ```
+
+3. Create the bucket and the queues:
+
+   ```powershell
    python scripts/setup_local_aws.py
    ```
 
-3. Start the API and open http://localhost:8000/docs:
-
-   ```powershell
-   uvicorn main:app --app-dir api --port 8000
-   ```
-
-4. Create a test video to upload:
+4. Create a test video, then upload it at http://localhost:8000/docs (`POST /videos`).
+   Follow the job with `GET /videos/{job_id}`: `queued` → `processing` → `done`.
 
    ```powershell
    python scripts/make_test_video.py
    ```
 
-5. Check the result in a second terminal. Counting messages does not consume them:
+5. Look at the files and the queue. Counting messages does not consume them:
 
    ```powershell
    $env:AWS_ACCESS_KEY_ID = "test"; $env:AWS_SECRET_ACCESS_KEY = "test"
@@ -61,7 +62,13 @@ The commands below are for Windows PowerShell.
      --attribute-names ApproximateNumberOfMessages
    ```
 
-Stop the emulator with `docker compose down`. Add `-v` to also delete its data.
+Useful commands:
+
+```powershell
+docker compose logs -f worker              # watch the workers
+docker compose up -d --scale worker=4      # run 4 workers
+docker compose down                        # stop everything (add -v to delete the data)
+```
 
 ## Results
 
