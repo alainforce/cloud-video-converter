@@ -1,0 +1,23 @@
+# Local development environment. Start:  docker compose up -d
+#                                Stop:   docker compose down
+#                                Reset:  docker compose down -v   (also deletes the stored data)
+
+services:
+  # Floci pretends to be AWS (S3, SQS, ...) on this computer.
+  floci:
+    image: floci/floci:2.6.0        # pinned version, so everyone runs the same one
+    ports:
+      # laptop:container. 127.0.0.1 means only this laptop can connect.
+      - "127.0.0.1:4566:4566"
+    environment:
+      # Name used inside the SQS queue URLs, so other containers can reach them.
+      # It must match the service name above.
+      FLOCI_HOSTNAME: floci
+      FLOCI_DEFAULT_REGION: eu-central-1
+      # Keep buckets and queues when the container restarts (default: memory only).
+      FLOCI_STORAGE_MODE: persistent
+    volumes:
+      - floci-data:/app/data
+
+volumes:
+  floci-data:
