@@ -72,6 +72,57 @@ docker compose down                        # stop everything (add -v to delete t
 
 ## Results
 
+### Local rehearsal (laptop)
+
+The final measurement will run on AWS Fargate. Before that, the same benchmark
+was run on a laptop, to test the method and to see the effect of shared CPUs.
+
+- **Batch:** 20 clips of 22 to 36 seconds (10 minutes of 1080p film), converted to 480p
+- **Computer:** Intel Core i7-12700H, 14 cores / 20 threads, all available to Docker
+- **Total time:** from the start of the first job to the end of the last job
+
+![Total time and speedup for 1, 2, 4 and 8 workers](experiments/results/local-comparison.png)
+
+| Workers | No CPU limit: time | Speedup | 1 CPU per worker: time | Speedup |
+|---:|---:|---:|---:|---:|
+| 1 | 113.9 s | 1.00× | 1090.1 s | 1.00× |
+| 2 | 96.4 s | 1.18× | 627.0 s | 1.74× |
+| 4 | 91.9 s | 1.24× | 366.9 s | 2.97× |
+| 8 | 87.4 s | 1.30× | 209.1 s | 5.21× |
+
+**Without a CPU limit, more workers barely help.** FFmpeg uses many threads, so a
+single worker already uses most of the processor. With 8 workers, the average job
+takes 30.9 s instead of 5.7 s, because the workers share the same cores.
+
+**With 1 CPU per worker, each new worker adds computing power,** and 8 workers are
+5.2 times faster. Two effects keep the result below the ideal 8 times:
+
+1. **Uneven end of the batch.** 20 jobs cannot be divided equally between 8 workers,
+   and the clips have different lengths. Some workers finish early and wait, so the
+   workers are busy only 80% of the time.
+2. **Slower jobs.** The average job takes 67.0 s instead of 54.5 s. The containers
+   still share one physical processor: its memory, its power limit, and its two
+   kinds of cores (fast and efficient).
+
+Together they explain the number: 8 × 0.80 × (54.5 / 67.0) ≈ 5.2.
+
+S3 and the queue are not the bottleneck here: every download and every upload took
+less than 0.4 s. This can be different on AWS, where the files cross a real network.
+
+This is why the final measurement uses Fargate: each task gets its own CPU share,
+instead of competing for the processor of one laptop.
+
+### AWS Fargate
+
+*To be measured.*
+
 ## Cost
+
+## Credits
+
+The benchmark uses clips from *Big Buck Bunny*, © 2008 Blender Foundation,
+[www.bigbuckbunny.org](https://www.bigbuckbunny.org), licensed under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The film was cut into
+clips and converted to lower resolutions. The videos are not part of this repository.
 
 ## AI usage statement

@@ -1,6 +1,48 @@
 # experiments/
 
-Measurement scripts and results (Step 6).
+The main experiment: convert the same batch of videos with 1, 2, 4 and 8
+workers, and compare the total processing time.
 
-The main experiment: process the same batch of videos with 1, 2, 4 and 8
-workers, record the total processing time, and plot workers vs. time.
+| File | What it does |
+|---|---|
+| `run_benchmark.py` | Starts the workers, sends the jobs, waits, saves `jobs.csv` |
+| `scalers.py` | Changes the number of workers (Docker Compose or ECS Fargate) |
+| `analyze.py` | Computes the speedup (`summary.csv`) and draws the graph |
+| `results/` | One folder per measurement |
+
+## Run it locally
+
+Start the local environment first (see *Setup* in the main README), then:
+
+```powershell
+pip install -r experiments/requirements.txt
+python scripts/make_benchmark_clips.py      # downloads 263 MB, only once
+python experiments/run_benchmark.py --name my-test --worker-cpus 1 --resolutions 480
+```
+
+`--worker-cpus 1` gives every worker one CPU, like a small Fargate task. The default
+(0) means no limit. Keep the computer plugged in and don't use it for heavy work.
+
+## Run it on AWS
+
+Remove `AWS_ENDPOINT_URL` from `.env` first. The script changes the desired count
+of the ECS service, and sets it back to 0 at the end, even after an error.
+
+```powershell
+python experiments/run_benchmark.py --name fargate --target ecs --cluster NAME --service NAME
+```
+
+## Compare several measurements in one graph
+
+```powershell
+python experiments/analyze.py experiments/results/local-no-limit experiments/results/local-1cpu --output experiments/results/local-comparison.png
+```
+
+## Method
+
+- All the workers are ready and waiting **before** the jobs are sent, so the time to
+  start the containers is not measured.
+- All the jobs are sent at once, with new job ids in every run.
+- Total time (makespan) = start of the first job to end of the last job. The times
+  come from the workers (`done.json`), not from the script that waits.
+- If one job fails, the whole run is refused.
