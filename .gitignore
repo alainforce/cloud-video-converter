@@ -17,11 +17,9 @@ venv/
 htmlcov/
 
 # ---------- Videos (large files, never in git) ----------
-# The README.md inside samples/ is still tracked.
-samples/*.mp4
-samples/*.mov
-samples/*.mkv
-samples/*.avi
+# Everything in samples/ is ignored, except its README.md.
+samples/*
+!samples/README.md
 # Converted outputs are always regenerated, so ignore the whole folder.
 output/
 
