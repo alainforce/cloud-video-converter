@@ -249,3 +249,17 @@ The benchmark uses clips from *Big Buck Bunny*, © 2008 Blender Foundation,
 clips and converted to lower resolutions. The videos are not part of this repository.
 
 ## AI usage statement
+
+I used **Claude Code** (Anthropic), an AI coding assistant that works inside the code
+editor. This is how the work was divided:
+
+| Part | What the AI did | What I did |
+|---|---|---|
+| Planning | Proposed the architecture and the order of the steps | Chose AWS, Python and FastAPI, and approved the plan of the main steps |
+| Code (API, worker, scripts) | Wrote the code and its comments | Gave the requirements, for example the heartbeat, the idempotent outputs and the `failed` status |
+| Infrastructure | Wrote the Docker files and the CloudFormation template | Chose the local emulator, CloudFormation, and an API that only my IP address can open |
+| Tests and benchmark | Wrote the benchmark, ran the tests and local measurements, and drew the graphs | Decided what to measure: the videos, the worker counts and the 1 vCPU limit |
+| Report | Drafted the text and the diagram | Gave the required content |
+
+The measurements are real: they come from the result files in
+[`experiments/results/`](experiments/results), not from the AI.
