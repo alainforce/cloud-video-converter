@@ -34,9 +34,18 @@ from heartbeat import Heartbeat
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("worker")
+logging.getLogger("botocore").setLevel(logging.WARNING)  # hide boto3's startup messages
 
 # In Docker this is the container id, so we can see which worker did which job
 WORKER_NAME = socket.gethostname()
+
+# How long one "any job yet?" request waits for an answer (long polling). It must stay
+# below the 10 s that Docker gives us to stop, see stop_worker().
+POLL_SECONDS = 5
+
+# Used to stop cleanly, see stop_worker()
+stop_requested = False
+job_in_progress = False
 
 # boto3 reads AWS_ENDPOINT_URL and the credentials from the environment
 s3 = boto3.client("s3", region_name=config.AWS_REGION)
@@ -115,11 +124,11 @@ def process_job(job: dict) -> None:
 # ---------- The queue ----------
 
 def receive_message(queue_url: str) -> dict | None:
-    """Wait up to 20 seconds for a message (long polling). Return None if there is none."""
+    """Wait a few seconds for a message (long polling). Return None if there is none."""
     response = sqs.receive_message(
         QueueUrl=queue_url,
         MaxNumberOfMessages=1,
-        WaitTimeSeconds=20,
+        WaitTimeSeconds=POLL_SECONDS,
         VisibilityTimeout=config.VISIBILITY_TIMEOUT_SECONDS,
         MessageSystemAttributeNames=["ApproximateReceiveCount"],
     )
@@ -135,10 +144,12 @@ def give_back_message(queue_url: str, receipt_handle: str, delay_seconds: int) -
 
 def handle_message(queue_url: str, message: dict) -> None:
     """Process one message, and delete it only if everything worked."""
+    global job_in_progress
     receipt_handle = message["ReceiptHandle"]
     logger.info("received message (attempt %s): %s",
                 message["Attributes"]["ApproximateReceiveCount"], message["Body"])
     try:
+        job_in_progress = True
         with Heartbeat(sqs, queue_url, receipt_handle,
                        timeout=config.VISIBILITY_TIMEOUT_SECONDS, interval=config.HEARTBEAT_SECONDS):
             process_job(json.loads(message["Body"]))
@@ -152,12 +163,23 @@ def handle_message(queue_url: str, message: dict) -> None:
         logger.info("stopping: giving the job back to the queue")
         give_back_message(queue_url, receipt_handle, 0)
         raise
+    finally:
+        job_in_progress = False
 
 
 def stop_worker(signal_number, frame) -> None:
-    """Called when Docker asks the container to stop (SIGTERM)."""
+    """
+    Called when Docker asks the container to stop (SIGTERM).
+
+    During a job: stop now, and handle_message() gives the job back.
+    While waiting for a job: let the current request finish first. SQS could still
+    answer it, and that message would stay hidden with nobody working on it.
+    """
+    global stop_requested
     logger.info("stop requested")
-    sys.exit(0)
+    stop_requested = True
+    if job_in_progress:
+        sys.exit(0)
 
 
 def main() -> None:
@@ -165,17 +187,21 @@ def main() -> None:
     logger.info("worker %s started", WORKER_NAME)
 
     queue_url = None
-    while True:
+    while not stop_requested:
         try:
             if queue_url is None:
                 queue_url = sqs.get_queue_url(QueueName=config.QUEUE_NAME)["QueueUrl"]
             message = receive_message(queue_url)
-            if message:
+            if message and stop_requested:
+                give_back_message(queue_url, message["ReceiptHandle"], 0)
+            elif message:
                 handle_message(queue_url, message)
         except (BotoCoreError, ClientError) as error:
             # For example, the queue doesn't exist yet or the network is down
             logger.error("AWS error, trying again in 5 s: %s", error)
             time.sleep(5)
+
+    logger.info("worker stopped")
 
 
 if __name__ == "__main__":
