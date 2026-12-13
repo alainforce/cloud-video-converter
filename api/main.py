@@ -135,10 +135,21 @@ def upload_video(
 
 @app.get("/videos/{job_id}")
 def get_video_status(job_id: uuid.UUID) -> dict:
-    """Say whether the job is queued or done, and list the converted files."""
-    output_files = list_keys(f"output/{job_id}/")
-    if output_files:
-        return {"job_id": str(job_id), "status": "done", "files": output_files}
+    """
+    Say how far the job is, and list the converted files once it is done.
+
+    The worker writes started.json first and done.json last, so:
+    done.json -> "done", any other output -> "processing", nothing -> "queued".
+    """
+    output_prefix = f"output/{job_id}/"
+    output_keys = list_keys(output_prefix)
+
+    if f"{output_prefix}done.json" in output_keys:
+        videos = [key for key in output_keys if not key.endswith(".json")]
+        return {"job_id": str(job_id), "status": "done", "files": videos}
+
+    if output_keys:
+        return {"job_id": str(job_id), "status": "processing", "files": []}
 
     if not list_keys(f"input/{job_id}/"):
         raise HTTPException(status_code=404, detail="Unknown job_id")
