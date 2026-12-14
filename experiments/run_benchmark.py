@@ -41,6 +41,9 @@ CLIPS_PREFIX = "input/benchmark"
 # The times come from the workers, so checking rarely doesn't change the results.
 # Every check sends S3 requests, and on AWS those cost a little money.
 CHECK_EVERY_SECONDS = 10
+# AWS updates the message counters of a queue with a delay of a minute or more,
+# so a queue that is already empty can still report a message.
+QUEUE_EMPTY_TIMEOUT_SECONDS = 180
 
 
 class Benchmark:
@@ -71,13 +74,20 @@ class Benchmark:
             keys.append(key)
         return keys
 
-    def check_queue_is_empty(self) -> None:
-        """Other jobs in the queue would make the measurement wrong."""
+    def count_waiting_jobs(self) -> int:
+        """Return how many messages are waiting or being processed (an estimate by SQS)."""
         names = ["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"]
         response = self._sqs.get_queue_attributes(QueueUrl=self._queue_url, AttributeNames=names)
-        waiting = sum(int(response["Attributes"][name]) for name in names)
-        if waiting:
-            raise RuntimeError(f"The queue already has {waiting} job(s). Let them finish first.")
+        return sum(int(response["Attributes"][name]) for name in names)
+
+    def wait_until_queue_is_empty(self) -> None:
+        """Other jobs in the queue would make the measurement wrong, so refuse to start with them."""
+        deadline = time.monotonic() + QUEUE_EMPTY_TIMEOUT_SECONDS
+        while waiting := self.count_waiting_jobs():
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"The queue still has {waiting} job(s). Let them finish first.")
+            print(f"  the queue reports {waiting} job(s), checking again", flush=True)
+            time.sleep(CHECK_EVERY_SECONDS)
 
     def send_jobs(self, clip_keys: list[str], resolutions: list[int]) -> dict[str, str]:
         """Queue one new job per clip. Return {job_id: clip name}."""
@@ -225,7 +235,7 @@ def main() -> int:
         scaler = EcsScaler(region, args.cluster, args.service)
 
     scaler.check_capacity(max(args.workers))
-    benchmark.check_queue_is_empty()
+    benchmark.wait_until_queue_is_empty()
     environment = {
         "label": args.label or args.name,
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -245,7 +255,7 @@ def main() -> int:
             round_number = count_rounds(results_dir / "jobs.csv", workers) + 1
             print(f"=== {workers} worker(s), {len(clips)} jobs, round {round_number}", flush=True)
             scaler.scale_to(workers)
-            benchmark.check_queue_is_empty()
+            benchmark.wait_until_queue_is_empty()
             clip_names = benchmark.send_jobs(clip_keys, args.resolutions)
             results = benchmark.wait_for_jobs(list(clip_names), args.timeout)
             append_rows(results_dir / "jobs.csv", build_rows(workers, round_number, clip_names, results))
