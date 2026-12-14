@@ -20,6 +20,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+from statistics import mean
 
 import matplotlib
 
@@ -47,33 +48,45 @@ def compute_makespan(jobs: list[dict]) -> float:
 
 
 def summarize(results_dir: Path) -> list[dict]:
-    """Compute one summary row per number of workers, and save them in summary.csv."""
-    with (results_dir / "jobs.csv").open(newline="", encoding="utf-8") as file:
-        jobs_by_workers = defaultdict(list)
-        for job in csv.DictReader(file):
-            jobs_by_workers[int(job["workers"])].append(job)
+    """
+    Compute one summary row per number of workers, and save them in summary.csv.
 
-    if 1 not in jobs_by_workers:
+    If a number of workers was measured several times (rounds), the row is the average.
+    """
+    # runs[4][2] = the jobs of the second round with 4 workers
+    runs = defaultdict(lambda: defaultdict(list))
+    with (results_dir / "jobs.csv").open(newline="", encoding="utf-8") as file:
+        for job in csv.DictReader(file):
+            # Our first measurements have only one round and no "round" column
+            runs[int(job["workers"])][int(job.get("round", 1))].append(job)
+
+    if 1 not in runs:
         sys.exit(f"{results_dir}: the speedup needs a run with 1 worker.")
-    one_worker_makespan = compute_makespan(jobs_by_workers[1])
+    one_worker_makespan = mean(compute_makespan(jobs) for jobs in runs[1].values())
 
     summary = []
-    for workers, jobs in sorted(jobs_by_workers.items()):
-        makespan = compute_makespan(jobs)
-        speedup = one_worker_makespan / makespan
-        total_job_seconds = sum(job_seconds(job) for job in jobs)
-        jobs_per_worker = Counter(job["worker"] for job in jobs)
+    for workers, rounds in sorted(runs.items()):
+        makespans = [compute_makespan(jobs) for jobs in rounds.values()]
+        speedup = one_worker_makespan / mean(makespans)
+        seconds_per_job = [job_seconds(job) for jobs in rounds.values() for job in jobs]
+        loads = []
+        for jobs in rounds.values():
+            jobs_per_worker = list(Counter(job["worker"] for job in jobs).values())
+            # A worker that got no job at all counts as 0
+            loads += jobs_per_worker + [0] * (workers - len(jobs_per_worker))
         summary.append({
             "workers": workers,
-            "jobs": len(jobs),
-            "makespan_seconds": round(makespan, 1),
+            "rounds": len(rounds),
+            "jobs": len(seconds_per_job),
+            "makespan_seconds": round(mean(makespans), 1),
+            "fastest_round": round(min(makespans), 1),
+            "slowest_round": round(max(makespans), 1),
             "speedup": round(speedup, 2),
             "efficiency_percent": round(100 * speedup / workers),
-            "average_job_seconds": round(total_job_seconds / len(jobs), 1),
-            "busy_percent": round(100 * total_job_seconds / (workers * makespan)),
-            # A worker that got no job at all counts as 0
-            "fewest_jobs_per_worker": min(jobs_per_worker.values()) if len(jobs_per_worker) == workers else 0,
-            "most_jobs_per_worker": max(jobs_per_worker.values()),
+            "average_job_seconds": round(mean(seconds_per_job), 1),
+            "busy_percent": round(100 * sum(seconds_per_job) / (workers * sum(makespans))),
+            "fewest_jobs_per_worker": min(loads),
+            "most_jobs_per_worker": max(loads),
         })
 
     with (results_dir / "summary.csv").open("w", newline="", encoding="utf-8") as file:

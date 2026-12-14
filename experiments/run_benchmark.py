@@ -15,6 +15,7 @@ Usage (AWS):
     python experiments/run_benchmark.py --name fargate --target ecs --cluster NAME --service NAME
 Add a number of workers to an existing measurement:
     python experiments/run_benchmark.py --name local-1cpu --worker-cpus 1 --workers 6 --append
+If that number was already measured, --append repeats it, and analyze.py uses the average.
 """
 
 import argparse
@@ -115,12 +116,12 @@ class Benchmark:
         return results
 
 
-def build_rows(workers: int, clip_names: dict[str, str], results: dict[str, dict]) -> list[dict]:
+def build_rows(workers: int, round_number: int, clip_names: dict[str, str], results: dict[str, dict]) -> list[dict]:
     """Turn the done.json contents into rows for jobs.csv."""
     rows = []
     for job_id, clip_name in clip_names.items():
         done = results[job_id]
-        row = {"workers": workers, "job_id": job_id, "clip": clip_name}
+        row = {"workers": workers, "round": round_number, "job_id": job_id, "clip": clip_name}
         for name in ("worker", "processor", "attempt", "received_at", "started_at", "finished_at",
                      "download_seconds", "upload_seconds"):
             row[name] = done[name]
@@ -145,12 +146,13 @@ def append_rows(csv_path: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def measured_worker_counts(csv_path: Path) -> set[int]:
-    """Return the numbers of workers that are already in jobs.csv."""
+def count_rounds(csv_path: Path, workers: int) -> int:
+    """Return how many times this number of workers was already measured."""
     if not csv_path.exists():
-        return set()
+        return 0
     with csv_path.open(newline="", encoding="utf-8") as file:
-        return {int(row["workers"]) for row in csv.DictReader(file)}
+        # Our first measurements have no "round" column
+        return len({row.get("round", "1") for row in csv.DictReader(file) if int(row["workers"]) == workers})
 
 
 def check_can_append(results_dir: Path, environment: dict, worker_counts: list[int]) -> None:
@@ -163,9 +165,13 @@ def check_can_append(results_dir: Path, environment: dict, worker_counts: list[i
                  if name not in ("label", "date") and saved.get(name) != environment[name]]
     if different:
         sys.exit(f"Refusing to append: these settings changed: {', '.join(different)}")
-    repeated = measured_worker_counts(results_dir / "jobs.csv") & set(worker_counts)
-    if repeated:
-        sys.exit(f"Refusing to append: already measured with {sorted(repeated)} workers.")
+
+    # Without a "round" column, a repeated run would be mixed up with the first one
+    jobs_path = results_dir / "jobs.csv"
+    if jobs_path.exists() and "round" not in jobs_path.read_text(encoding="utf-8").splitlines()[0].split(","):
+        repeated = [workers for workers in worker_counts if count_rounds(jobs_path, workers)]
+        if repeated:
+            sys.exit(f"Refusing to append: already measured with {repeated} workers, in the old file format.")
 
 
 def check_target(target: str) -> None:
@@ -236,12 +242,13 @@ def main() -> int:
 
     try:
         for workers in args.workers:
-            print(f"=== {workers} worker(s), {len(clips)} jobs", flush=True)
+            round_number = count_rounds(results_dir / "jobs.csv", workers) + 1
+            print(f"=== {workers} worker(s), {len(clips)} jobs, round {round_number}", flush=True)
             scaler.scale_to(workers)
             benchmark.check_queue_is_empty()
             clip_names = benchmark.send_jobs(clip_keys, args.resolutions)
             results = benchmark.wait_for_jobs(list(clip_names), args.timeout)
-            append_rows(results_dir / "jobs.csv", build_rows(workers, clip_names, results))
+            append_rows(results_dir / "jobs.csv", build_rows(workers, round_number, clip_names, results))
     finally:
         # Always runs, even after an error: on AWS, forgotten workers cost money
         scaler.finish()
