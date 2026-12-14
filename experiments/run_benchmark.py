@@ -197,7 +197,7 @@ def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Measure how the processing time changes with the number of workers.")
     parser.add_argument("--name", required=True, help="name of the results folder")
     parser.add_argument("--label", help="name of the line in the graph (default: same as --name)")
-    parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 6])
+    parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 6, 8])
     parser.add_argument("--append", action="store_true",
                         help="add these worker counts to an existing results folder")
     parser.add_argument("--resolutions", type=int, nargs="+", default=[480, 720])

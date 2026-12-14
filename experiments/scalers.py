@@ -23,7 +23,7 @@ SETTLE_SECONDS = 5
 
 # Our AWS account may run this many Fargate vCPUs at the same time
 # (Service Quotas > AWS Fargate > On-Demand vCPU resource count)
-FARGATE_VCPU_QUOTA = 6
+FARGATE_VCPU_QUOTA = 30
 
 
 class DockerScaler:
