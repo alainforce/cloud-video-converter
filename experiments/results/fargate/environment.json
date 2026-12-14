@@ -1,0 +1,11 @@
+{
+  "label": "AWS Fargate, 1 vCPU each",
+  "date": "2026-12-14T15:39:18+00:00",
+  "clips": 20,
+  "resolutions": [
+    480
+  ],
+  "target": "AWS ECS Fargate",
+  "cpus_per_worker": 1.0,
+  "memory_mb_per_worker": 2048
+}

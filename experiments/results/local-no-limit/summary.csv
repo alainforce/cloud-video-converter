@@ -1,5 +1,5 @@
-workers,jobs,makespan_seconds,speedup,efficiency_percent,average_job_seconds,busy_percent,fewest_jobs_per_worker,most_jobs_per_worker
-1,20,113.9,1.0,100,5.7,100,20,20
-2,20,96.4,1.18,59,9.5,99,10,10
-4,20,91.9,1.24,31,17.6,95,4,6
-8,20,87.4,1.3,16,30.9,88,2,3
+workers,rounds,jobs,makespan_seconds,fastest_round,slowest_round,speedup,efficiency_percent,average_job_seconds,busy_percent,fewest_jobs_per_worker,most_jobs_per_worker,cpu_models
+1,1,20,113.9,113.9,113.9,1.0,100,5.7,100,20,20,1
+2,1,20,96.4,96.4,96.4,1.18,59,9.5,99,10,10,1
+4,1,20,91.9,91.9,91.9,1.24,31,17.6,95,4,6,1
+8,1,20,87.4,87.4,87.4,1.3,16,30.9,88,2,3,1

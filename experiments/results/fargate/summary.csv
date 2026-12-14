@@ -1,0 +1,6 @@
+workers,rounds,jobs,makespan_seconds,fastest_round,slowest_round,speedup,efficiency_percent,average_job_seconds,busy_percent,fewest_jobs_per_worker,most_jobs_per_worker,cpu_models
+1,2,40,979.1,971.2,987.0,1.0,100,48.9,100,20,20,1
+2,2,40,408.4,299.8,516.9,2.4,120,39.8,97,6,14,2
+4,2,40,231.5,196.2,266.8,4.23,106,43.6,94,3,9,2
+6,2,40,183.0,155.8,210.2,5.35,89,45.6,83,2,6,2
+8,2,40,135.4,128.6,142.1,7.23,90,43.0,79,2,5,3
