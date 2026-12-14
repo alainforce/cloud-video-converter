@@ -11,6 +11,7 @@ Usage (one or several result folders, one line per folder in the graph):
     python experiments/analyze.py experiments/results/local-1cpu
     python experiments/analyze.py experiments/results/A experiments/results/B --output graph.png
 Add --max-workers 6 to compare them at the same worker counts.
+Add --split-rounds to draw every round as its own line, instead of the average.
 """
 
 import argparse
@@ -47,21 +48,24 @@ def compute_makespan(jobs: list[dict]) -> float:
     return (last_finish - first_start).total_seconds()
 
 
-def summarize(results_dir: Path) -> list[dict]:
-    """
-    Compute one summary row per number of workers, and save them in summary.csv.
-
-    If a number of workers was measured several times (rounds), the row is the average.
-    """
-    # runs[4][2] = the jobs of the second round with 4 workers
+def load_runs(results_dir: Path) -> dict[int, dict[int, list[dict]]]:
+    """Read jobs.csv. runs[4][2] = the jobs of the second round with 4 workers."""
     runs = defaultdict(lambda: defaultdict(list))
     with (results_dir / "jobs.csv").open(newline="", encoding="utf-8") as file:
         for job in csv.DictReader(file):
             # Our first measurements have only one round and no "round" column
             runs[int(job["workers"])][int(job.get("round", 1))].append(job)
+    return runs
 
+
+def summarize(runs: dict[int, dict[int, list[dict]]]) -> list[dict]:
+    """
+    Compute one summary row per number of workers.
+
+    If a number of workers was measured several times (rounds), the row is the average.
+    """
     if 1 not in runs:
-        sys.exit(f"{results_dir}: the speedup needs a run with 1 worker.")
+        sys.exit("The speedup needs a run with 1 worker.")
     one_worker_makespan = mean(compute_makespan(jobs) for jobs in runs[1].values())
 
     summary = []
@@ -69,6 +73,8 @@ def summarize(results_dir: Path) -> list[dict]:
         makespans = [compute_makespan(jobs) for jobs in rounds.values()]
         speedup = one_worker_makespan / mean(makespans)
         seconds_per_job = [job_seconds(job) for jobs in rounds.values() for job in jobs]
+        # Different processors in one measurement make the workers unequal
+        cpu_models = {job.get("processor", "") for jobs in rounds.values() for job in jobs}
         loads = []
         for jobs in rounds.values():
             jobs_per_worker = list(Counter(job["worker"] for job in jobs).values())
@@ -87,13 +93,22 @@ def summarize(results_dir: Path) -> list[dict]:
             "busy_percent": round(100 * sum(seconds_per_job) / (workers * sum(makespans))),
             "fewest_jobs_per_worker": min(loads),
             "most_jobs_per_worker": max(loads),
+            "cpu_models": len(cpu_models),
         })
 
-    with (results_dir / "summary.csv").open("w", newline="", encoding="utf-8") as file:
+    return summary
+
+
+def save_summary(summary: list[dict], csv_path: Path) -> None:
+    with csv_path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=list(summary[0]))
         writer.writeheader()
         writer.writerows(summary)
-    return summary
+
+
+def select_round(runs: dict[int, dict[int, list[dict]]], number: int) -> dict[int, dict[int, list[dict]]]:
+    """Keep only one round."""
+    return {workers: {number: rounds[number]} for workers, rounds in runs.items() if number in rounds}
 
 
 def print_summary(label: str, summary: list[dict]) -> None:
@@ -121,6 +136,23 @@ def style_axes(axes, title: str, y_label: str, worker_counts: list[int]) -> None
     axes.spines["bottom"].set_color(GRID_COLOR)
 
 
+def write_end_labels(axes, labels: list[tuple[int, float, str]]) -> None:
+    """Write the value at the end of each line, and move labels apart if they would overlap."""
+    axes.figure.canvas.draw()  # the positions below need the final scale of the axes
+    points_per_pixel = 72 / axes.figure.dpi
+    labels = sorted(labels, key=lambda label: label[1])
+    shifts = []
+    lowest_free = float("-inf")
+    for workers, value, _ in labels:
+        height = axes.transData.transform((workers, value))[1] * points_per_pixel
+        shifts.append(max(0, lowest_free - height))
+        lowest_free = height + shifts[-1] + 11
+    # Share the movement between up and down, so every label stays close to its point
+    for (workers, value, text), shift in zip(labels, shifts):
+        axes.annotate(text, (workers, value), xytext=(9, shift - mean(shifts)),
+                      textcoords="offset points", va="center", fontsize=9, color=TEXT_COLOR)
+
+
 def draw_graph(summaries: dict[str, list[dict]], output_path: Path) -> None:
     """Draw the total time (left) and the speedup (right), one line per label."""
     worker_counts = sorted({row["workers"] for summary in summaries.values() for row in summary})
@@ -129,48 +161,70 @@ def draw_graph(summaries: dict[str, list[dict]], output_path: Path) -> None:
     speedup_axes.plot(worker_counts, worker_counts, color=MUTED_COLOR, linewidth=1.5,
                       dashes=(4, 3), label="Ideal (N workers = N times faster)")
 
+    has_hollow_points = False
     for (label, summary), color in zip(summaries.items(), SERIES_COLORS):
         workers = [row["workers"] for row in summary]
         style = {"color": color, "linewidth": 2, "marker": "o", "markersize": 8,
                  "markeredgecolor": "white", "markeredgewidth": 1.5, "label": label}
-        last = summary[-1]
-
         time_axes.plot(workers, [row["makespan_seconds"] / 60 for row in summary], **style)
         speedup_axes.plot(workers, [row["speedup"] for row in summary], **style)
-
-        # Write the value only at the end of each line, so the graph stays readable
-        for axes, value, text in (
-            (time_axes, last["makespan_seconds"] / 60, f"{last['makespan_seconds'] / 60:.1f} min"),
-            (speedup_axes, last["speedup"], f"{last['speedup']:.1f}×"),
-        ):
-            axes.annotate(text, (last["workers"], value), xytext=(8, 0), textcoords="offset points",
-                          va="center", fontsize=9, color=TEXT_COLOR)
+        # Hollow points: the workers had different processors, so they were not equal
+        for row in summary:
+            if row["cpu_models"] > 1:
+                hollow = {"color": "white", "edgecolors": color, "linewidths": 2, "s": 55, "zorder": 3}
+                time_axes.scatter(row["workers"], row["makespan_seconds"] / 60, **hollow)
+                speedup_axes.scatter(row["workers"], row["speedup"], **hollow)
+                has_hollow_points = True
 
     style_axes(time_axes, "Total time for the batch", "Minutes", worker_counts)
     style_axes(speedup_axes, "Speedup compared to 1 worker", "Times faster", worker_counts)
 
+    # Write the value only at the end of each line, so the graph stays readable
+    last_rows = [summary[-1] for summary in summaries.values()]
+    write_end_labels(time_axes, [(row["workers"], row["makespan_seconds"] / 60,
+                                  f"{row['makespan_seconds'] / 60:.1f} min") for row in last_rows])
+    write_end_labels(speedup_axes, [(row["workers"], row["speedup"], f"{row['speedup']:.1f}×")
+                                    for row in last_rows])
+
     handles, labels = speedup_axes.get_legend_handles_labels()
-    figure.legend(handles[1:] + handles[:1], labels[1:] + labels[:1], loc="lower center",
-                  ncols=len(labels), frameon=False, labelcolor=TEXT_COLOR)
-    figure.tight_layout(rect=(0, 0.07, 1, 1), w_pad=3)
+    handles, labels = handles[1:] + handles[:1], labels[1:] + labels[:1]
+    if has_hollow_points:
+        handles.append(plt.Line2D([], [], linestyle="", marker="o", markersize=7, markeredgewidth=2,
+                                  markerfacecolor="white", markeredgecolor=MUTED_COLOR))
+        labels.append("Hollow: workers had different CPU models")
+    columns = 3
+    rows = -(-len(labels) // columns)  # rounded up
+    figure.legend(handles, labels, loc="lower center", ncols=columns, frameon=False, labelcolor=TEXT_COLOR)
+    figure.tight_layout(rect=(0, 0.01 + 0.06 * rows, 1, 1), w_pad=3)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_path, facecolor="white")
     plt.close(figure)
     print(f"\nGraph saved: {output_path}")
 
 
-def analyze(results_dirs: list[Path], output_path: Path, max_workers: int | None = None) -> None:
+def analyze(results_dirs: list[Path], output_path: Path, max_workers: int | None = None,
+            split_rounds: bool = False) -> None:
     """Summarize every result folder, then draw them together in one graph."""
-    if len(results_dirs) > len(SERIES_COLORS):
-        sys.exit(f"At most {len(SERIES_COLORS)} result folders fit in one graph.")
     summaries = {}
     for results_dir in results_dirs:
-        environment = json.loads((results_dir / "environment.json").read_text(encoding="utf-8"))
-        summary = summarize(results_dir)
-        print_summary(environment["label"], summary)
-        # summary.csv keeps every row. The limit is only for the graph.
-        summaries[environment["label"]] = [row for row in summary
-                                           if max_workers is None or row["workers"] <= max_workers]
+        label = json.loads((results_dir / "environment.json").read_text(encoding="utf-8"))["label"]
+        runs = load_runs(results_dir)
+        # summary.csv always has the averages and every worker count. The options are for the graph.
+        average = summarize(runs)
+        save_summary(average, results_dir / "summary.csv")
+        round_numbers = sorted({number for rounds in runs.values() for number in rounds})
+        if split_rounds and len(round_numbers) > 1:
+            for number in round_numbers:
+                summaries[f"{label}, round {number}"] = summarize(select_round(runs, number))
+        else:
+            summaries[label] = average
+
+    if len(summaries) > len(SERIES_COLORS):
+        sys.exit(f"At most {len(SERIES_COLORS)} lines fit in one graph.")
+    for label, summary in summaries.items():
+        print_summary(label, summary)
+        if max_workers is not None:
+            summaries[label] = [row for row in summary if row["workers"] <= max_workers]
     draw_graph(summaries, output_path)
 
 
@@ -179,8 +233,9 @@ def main() -> int:
     parser.add_argument("results", type=Path, nargs="+", help="one or more result folders")
     parser.add_argument("--output", type=Path, help="where to save the graph")
     parser.add_argument("--max-workers", type=int, help="leave larger worker counts out of the graph")
+    parser.add_argument("--split-rounds", action="store_true", help="draw every round as its own line")
     args = parser.parse_args()
-    analyze(args.results, args.output or args.results[0] / "graph.png", args.max_workers)
+    analyze(args.results, args.output or args.results[0] / "graph.png", args.max_workers, args.split_rounds)
     return 0
 
 
