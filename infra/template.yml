@@ -295,7 +295,7 @@ Resources:
       DesiredCount: 0   # changed later by the benchmark, or by hand
       DeploymentConfiguration:
         # During an update, stop the old containers before starting the new ones.
-        # By default both run together, which would need more than our 6 vCPUs.
+        # By default both run together, which needs twice as many vCPUs.
         MaximumPercent: 100
         MinimumHealthyPercent: 0
       NetworkConfiguration:

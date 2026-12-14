@@ -29,7 +29,7 @@ flowchart LR
     subgraph aws [AWS]
         subgraph fargate [ECS Fargate]
             api[API<br/>FastAPI]
-            workers[Workers<br/>Python + FFmpeg<br/>1 to 6 containers]
+            workers[Workers<br/>Python + FFmpeg<br/>1 to 8 containers]
         end
         s3[(S3 bucket<br/>input/ and output/)]
         sqs[[SQS queue<br/>video-jobs]]
@@ -154,10 +154,68 @@ To run the system on real AWS, follow [infra/README.md](infra/README.md).
 
 ## Results
 
+**Adding workers makes the batch much faster: on AWS Fargate, 8 workers finished 20 videos
+in 2.3 minutes instead of 16.** With equal processors, the speedup was close to ideal up to
+4 workers (3.7 times). With more workers, part of the time is lost at the end of the batch,
+when some workers have no job left.
+
+### AWS Fargate (main result)
+
+- **Batch:** 20 clips of 22 to 36 seconds (10 minutes of 1080p film), converted to 480p
+- **Workers:** 1, 2, 4, 6 and 8 containers, each with 1 vCPU and 2 GB of memory
+- **Method:** the workers are ready first, then all the jobs are sent at once. Only the
+  workers run on Fargate: the API is off, and the laptop sends the jobs.
+- **Total time:** from the start of the first job to the end of the last job
+- **Two rounds:** every number of workers was measured twice, on 14 December 2026. All 200
+  jobs succeeded at the first attempt.
+
+![Total time and speedup on the laptop and on Fargate](experiments/results/laptop-vs-fargate.png)
+
+| Workers | Laptop | Speedup | Fargate round 1 | Speedup | Fargate round 2 | Speedup | Fargate average |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1090.1 s | 1.00× | 987.0 s | 1.00× | 971.2 s | 1.00× | 979.1 s |
+| 2 | 627.0 s | 1.74× | 516.9 s | 1.91× | 299.8 s * | 3.24× | 408.4 s |
+| 4 | 366.9 s | 2.97× | 266.8 s | 3.70× | 196.2 s * | 4.95× | 231.5 s |
+| 6 | 273.4 s | 3.99× | 210.2 s | 4.69× | 155.8 s * | 6.23× | 183.0 s |
+| 8 | 209.1 s | 5.21× | 142.1 s * | 6.94× | 128.6 s * | 7.55× | 135.4 s |
+
+\* One of the workers had a much faster processor (hollow points in the graph).
+
+**Why are the two rounds so different?** AWS chooses the machine for every container, and
+"1 vCPU" does not always mean the same processor. The workers record their CPU model. Most
+of them had an Intel Xeon 8259CL. In the runs marked with *, one worker had a newer Xeon
+6975P-C, which converted the same clips 2.3 times faster. It also took more jobs: with 2
+workers in round 2, it did 14 of the 20. That is how 2 workers could be 3.2 times faster
+than 1 slower worker.
+
+So the average is not a fair measure of scaling, because it mixes two effects. The fair
+comparison is between equal processors: **round 1 with 1, 2, 4 and 6 workers.**
+
+**Workers on Fargate do not slow each other down.** On the same CPU model, an average job
+took between 49 and 50 seconds, with 1 worker as well as with 8. On the laptop, it went
+from 54.5 to 67.0 seconds, because all the workers share one physical processor.
+
+**Then why is the speedup not perfect?** Because of the uneven end of the batch. 20 jobs
+cannot be divided equally between 6 workers, and the clips have different lengths. With 6
+workers in round 1, the workers were busy only 80% of the time. This explains the number:
+6 × 0.80 (busy) × 49.3 / 50.5 (job time) ≈ 4.7.
+
+A simulation with the measured job times (20,000 random orders, equal processors,
+[`simulate.py`](experiments/simulate.py)) shows
+what to expect for this batch: about 1.95×, 3.7×, 5.2× and 6.6× with 2, 4, 6 and 8 workers.
+With more videos in the batch, the uneven end would matter less.
+
+**S3 and SQS are not the bottleneck.** No download took longer than 0.25 s and no upload
+longer than 0.15 s, with up to 8 workers at the same time.
+
+**Limits of this measurement:** there are only two rounds, and no run with 8 workers had
+equal processors. The 6.94× and 7.55× are therefore slightly better than 8 equal workers
+would be.
+
 ### Local rehearsal (laptop)
 
-The final measurement will run on AWS Fargate. Before that, the same benchmark
-was run on a laptop, to test the method and to see the effect of shared CPUs.
+Before the measurement on AWS, the same benchmark was run on a laptop, to test the
+method and to see the effect of shared CPUs.
 
 - **Batch:** 20 clips of 22 to 36 seconds (10 minutes of 1080p film), converted to 480p
 - **Computer:** Intel Core i7-12700H, 14 cores / 20 threads, all available to Docker
@@ -197,30 +255,13 @@ the 4-worker run was repeated just before it: 388.7 s instead of 366.9 s, so 6% 
 Differences of this size are normal variation, and the true 6-worker result may be slightly
 better than measured.
 
-S3 and the queue are not the bottleneck here: every download and every upload took
-less than 0.4 s. This can be different on AWS, where the files cross a real network.
-
-This is why the final measurement uses Fargate: each task gets its own CPU share,
+This is why the main measurement uses Fargate: each container gets its own CPU share,
 instead of competing for the processor of one laptop.
-
-### AWS Fargate
-
-*To be measured.* The plan:
-
-- **1, 2, 4 and 6 workers with 1 vCPU each.** The account may use 6 Fargate vCPUs at the
-  same time, so 6 workers is the maximum.
-- **Only the workers run on Fargate.** The API is off and the laptop sends the jobs, so
-  the workers get all 6 vCPUs.
-- **The same 20 clips, also converted to 480p,** to compare with the laptop at the same
-  worker counts.
-
-**What to expect:** even if no job became slower, this batch could not be 6 times faster
-with 6 workers. With the job times of the 1-worker laptop run, the uneven end of the batch
-alone limits the speedup to about 5.5 times.
 
 ## Cost
 
-*Estimate before the measurement. The real spending will be added afterwards.*
+*Estimated from the running time of the containers and the AWS prices. The amount on the AWS
+bill will be added when it is available.*
 
 Prices for Frankfurt (`eu-central-1`), from the AWS price list of 10 December 2026:
 
@@ -231,12 +272,23 @@ Prices for Frankfurt (`eu-central-1`), from the AWS price list of 10 December 20
 | Public IPv4 address | $0.00500 |
 | **Total** | **$0.06178** |
 
-On the laptop, the runs with 1, 2, 4 and 6 workers add up to 1.5 worker-hours, which would
-cost about **$0.09** on Fargate. A Fargate vCPU may be slower: at half the speed, it would
-be about $0.19.
+**The benchmark cost about $0.21.** The containers ran for 3.4 hours in total: 2.7 hours
+during the measurements, and the rest while starting, stopping and waiting. Storage costs
+very little: about 1 GB of videos in S3, and 0.3 GB of Docker images in ECR ($0.10 per GB
+per month).
 
-More workers do not make the batch much more expensive: 6 workers cost 6 times more per
-minute, but they finish sooner. Only their waiting time and the slower jobs cost extra.
+**More workers are faster, but hardly more expensive.** Four workers cost 4 times more per
+minute, but they finish much sooner. With equal processors (round 1):
+
+| Workers | Total time | Cost of the batch |
+|---:|---:|---:|
+| 1 | 987.0 s | $0.0169 |
+| 2 | 516.9 s | $0.0177 |
+| 4 | 266.8 s | $0.0183 |
+| 6 | 210.2 s | $0.0216 |
+
+Four workers are 3.7 times faster for only 8% more money. With 6 workers, the waiting time
+at the end makes the batch 28% more expensive.
 
 Two choices keep the cost low: both services run 0 containers when they are not used, and
 the containers have public addresses instead of a NAT gateway, which costs money every hour.
@@ -257,8 +309,8 @@ editor. This is how the work was divided:
 |---|---|---|
 | Planning | Proposed the architecture and the order of the steps | Chose AWS, Python and FastAPI, and approved the plan of the main steps |
 | Code (API, worker, scripts) | Wrote the code and its comments | Gave the requirements, for example the heartbeat, the idempotent outputs and the `failed` status |
-| Infrastructure | Wrote the Docker files and the CloudFormation template | Chose the local emulator, CloudFormation, and an API that only my IP address can open |
-| Tests and benchmark | Wrote the benchmark, ran the tests and local measurements, and drew the graphs | Decided what to measure: the videos, the worker counts and the 1 vCPU limit |
+| Infrastructure | Wrote the Docker files and the CloudFormation template | Created the AWS resources and uploaded the images myself. Chose the local emulator, CloudFormation, and an API that only my IP address can open |
+| Tests and benchmark | Wrote the benchmark, ran the tests and the measurements on the laptop and on AWS, and drew the graphs | Decided what to measure: the videos, the worker counts and the 1 vCPU limit |
 | Report | Drafted the text and the diagram | Gave the required content |
 
 The measurements are real: they come from the result files in

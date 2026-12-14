@@ -64,11 +64,11 @@ the task → *Public IP*. Then open `http://PUBLIC_IP:8000/docs`.
 
 **Set both back to `--desired-count 0` afterwards.** Running containers cost money.
 
-## 4. Benchmark: 1, 2, 4 and 6 workers
+## 4. Benchmark: 1, 2, 4, 6 and 8 workers
 
-The account may run 6 Fargate vCPUs at the same time, and every worker uses 1. So only
-the workers run on Fargate, and the laptop sends the jobs. The script refuses to start
-if the API is on, or if the workers would need more than 6 vCPUs.
+Every worker uses 1 vCPU. Only the workers run on Fargate, and the laptop sends the jobs.
+The script refuses to start if the API is on, or if the workers would need more vCPUs than
+the account may use (`FARGATE_VCPU_QUOTA` in `experiments/scalers.py`, now 30).
 
 1. In `.env`, delete `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
    and set `BUCKET_NAME` to the `BucketName` output of step 1.
@@ -84,17 +84,21 @@ if the API is on, or if the workers would need more than 6 vCPUs.
 3. Measure, with the same batch as on the laptop. Keep the laptop awake and online:
 
    ```powershell
-   python experiments/run_benchmark.py --name fargate --label "AWS Fargate, 1 vCPU per worker" --target ecs --cluster cloud-video-converter --service worker --workers 1 2 4 6 --resolutions 480
+   python experiments/run_benchmark.py --name fargate --label "AWS Fargate, 1 vCPU each" --target ecs --cluster cloud-video-converter --service worker --workers 1 2 4 6 8 --resolutions 480
    ```
 
-4. Compare with the laptop at the same worker counts:
+   Run the same command again with `--append` for a second round. `summary.csv` then
+   contains the averages.
+
+4. Compare with the laptop. `--split-rounds` draws every round as its own line, because AWS
+   can give the workers different processors (see *Results* in the main README):
 
    ```powershell
-   python experiments/analyze.py experiments/results/local-1cpu experiments/results/fargate --max-workers 6 --output experiments/results/laptop-vs-fargate.png
+   python experiments/analyze.py experiments/results/local-1cpu experiments/results/fargate --split-rounds --output experiments/results/laptop-vs-fargate.png
    ```
 
 If a run stops halfway, the finished worker counts are kept. Wait until the queue is
-empty (or purge it), then add only the missing ones with `--workers 6 --append`.
+empty (or purge it), then add only the missing ones, for example `--workers 6 8 --append`.
 
 To return to the local environment: `Copy-Item .env.example .env -Force`.
 
@@ -115,5 +119,5 @@ The last command prints nothing when the deletion worked.
 
 The template passes `cfn-lint`. With the local emulator, the stack was created, updated
 and deleted, except for the image repositories, whose deletion the emulator could not
-test. Real containers on Fargate, the image upload and the permissions are only tested
-on real AWS.
+test. The image upload, the permissions and real containers on Fargate were tested on real
+AWS on 14 December 2026. Only step 5 (delete everything) has not run on real AWS yet.
