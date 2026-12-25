@@ -1,6 +1,6 @@
 # Bulut Tabanlı Video Dönüştürme Servisi
 
-**Ders:** Bulut Bilişim, Samsun Üniversitesi · **Proje:** 30 · **Öğrenci:** Alain
+**Ders:** Bulut Bilişim, Samsun Üniversitesi · **Proje:** 30 · **Öğrenci:** Alain Force Rado Kpoghomou
 
 Kullanıcı bir video yükler. Sistem bu videoyu bir kuyruk üzerinden işçilere dağıtır ve
 farklı çözünürlüklere (örneğin 480p ve 720p) dönüştürür. Sistem AWS üzerinde çalışır.
