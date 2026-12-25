@@ -13,7 +13,7 @@ workers, and compare the total processing time.
 
 ## Run it locally
 
-Start the local environment first (see *Setup* in the main README), then:
+Start the local environment first (see *Kurulum* in the main README), then:
 
 ```powershell
 pip install -r experiments/requirements.txt

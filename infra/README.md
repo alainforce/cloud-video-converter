@@ -91,7 +91,7 @@ the account may use (`FARGATE_VCPU_QUOTA` in `experiments/scalers.py`, now 30).
    contains the averages.
 
 4. Compare with the laptop. `--split-rounds` draws every round as its own line, because AWS
-   can give the workers different processors (see *Results* in the main README):
+   can give the workers different processors (see *Sonuçlar* in the main README):
 
    ```powershell
    python experiments/analyze.py experiments/results/local-1cpu experiments/results/fargate --split-rounds --output experiments/results/laptop-vs-fargate.png
