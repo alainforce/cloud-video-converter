@@ -27,6 +27,7 @@ output/
 
 # ---------- Personal notes (video script, interview practice) ----------
 notes/
+CLAUDE.md
 
 # ---------- Docker ----------
 docker-compose.override.yml
