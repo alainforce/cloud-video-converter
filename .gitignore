@@ -20,6 +20,8 @@ htmlcov/
 # Everything in samples/ is ignored, except its README.md.
 samples/*
 !samples/README.md
+# Demo clips and the final demo video.
+demo/
 # Converted outputs are always regenerated, so ignore the whole folder.
 output/
 
