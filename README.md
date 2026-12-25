@@ -340,4 +340,4 @@ pahalıdır ama iş çok daha erken biter. Fargate 1. tur için hesaplanan tutar
 
 ## 9. Yapay zekâ kullanım beyanı
 
-Bu projede kodlama ve rapor taslağı için Claude ve Claude Code'dan yardım aldım. Kararları ben verdim ve sistemi AWS'ye kendim kurdum.
+Bu projenin geliştirilmesinde, rapor taslağında ve video hazırlığında Claude ve Claude Code'dan yardım aldım. Kararları ben verdim ve sistemi AWS'ye kendim kurdum.
