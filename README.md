@@ -108,7 +108,7 @@ paylaşır. O zaman işçi eklemek işi hızlandırmaz. Laptoptaki sınırsız �
 
 ![AWS S3 ekranı](docs/s3.png)
 
-*Şekil 4. Biten bir işin S3'teki dosyaları: 480p video, `started.json` ve `done.json`.*
+*Şekil 4. Biten bir işin S3'teki dosyaları: 480p ve 720p videolar, `started.json` ve `done.json`.*
 
 ### Güvenlik
 
@@ -340,4 +340,4 @@ pahalıdır ama iş çok daha erken biter. Fargate 1. tur için hesaplanan tutar
 
 ## 9. Yapay zekâ kullanım beyanı
 
-Bu projede planlama, kodlama ve testler için Claude Code'dan yardım aldım. Kararları ben verdim ve sistemi AWS'ye kendim kurdum.
+Bu projede planlama, kodlama, testler ve rapor taslağı için Claude ve Claude Code'dan yardım aldım. Kararları ben verdim ve sistemi AWS'ye kendim kurdum.
